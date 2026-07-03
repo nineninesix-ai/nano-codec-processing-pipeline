@@ -1,0 +1,41 @@
+nanocodec:
+  # model_id: nvidia/nemo-nano-codec-22khz-0.6kbps-12.5fps # 4 codebook
+  model_id: nvidia/nemo-nano-codec-22khz-1.89kbps-21.5fps # 8 codebook
+  num_codebooks: 8
+  
+
+source_dataset:
+  repo_name: "/opt/dlami/nvme/datasetname"
+  subset: null
+  split: train
+  local: true
+  audio_column_name: audio
+  num_proc: 20
+  keep_columns:
+    - text
+    - speaker_id
+
+
+# save to disk if local else push_to_hub
+result_dataset_save:
+  do_save: true
+  local: true 
+  repo_name: "/opt/dlami/nvme/your_result_dataset"
+  private: true
+
+process_settings:
+  num_readers: 8
+  batch_size: 8
+  target_sr: 22050
+  sentinel: null
+  qsize: 100000
+  out_dir: "/opt/dlami/nvme/shards"
+  
+  # Writing optimization settings
+  gzip_level: 1
+  buffer_size: 16777216 # 16 * 1024 * 1024
+  lines_per_file: 50000
+  dataset_prefix: wtf_data
+  # sorting for batching optimization
+  sort_buffer_size: 256
+

@@ -10,6 +10,10 @@ nemo_toolkit[tts]==2.4.0
 torchcodec==0.11.0
 nvidia-npp
 orjson
+pyarrow
+scipy
+speechbrain
+torchaudio
 
 # export LD_LIBRARY_PATH="$PWD/venv/lib/python3.12/site-packages/nvidia/cu13/lib:$LD_LIBRARY_PATH"
 

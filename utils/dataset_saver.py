@@ -13,17 +13,36 @@ from typing import Optional
 class ResultDatasetSaver:
     """Load processed shards and save final dataset."""
 
-    def __init__(self, config: DictConfig):
+    def __init__(
+        self,
+        config: DictConfig,
+        save_cfg: Optional[DictConfig] = None,
+        out_dir: Optional[str] = None,
+        suffix: str = ".jsonl.gz",
+        builder: str = "json",
+        num_proc: Optional[int] = None,
+    ):
         """
         Initialize dataset saver.
 
+        Defaults reproduce the encode pipeline (gzipped JSONL shards described by
+        `result_dataset_save`). The targets pipeline reuses the same load/save
+        logic by pointing it at its own section and parquet shards.
+
         Args:
             config: Full configuration object
+            save_cfg: Section holding do_save / local / repo_name / private
+            out_dir: Directory holding the shards
+            suffix: Shard file suffix used for discovery
+            builder: `datasets` builder matching the shard format
+            num_proc: Worker count for shard loading
         """
         self.config = config
-        self.num_proc_ = self.config.source_dataset.num_proc
-        self.cfg = config.result_dataset_save
-        self.process_cfg = config.process_settings
+        self.cfg = save_cfg if save_cfg is not None else config.result_dataset_save
+        self.out_dir = out_dir if out_dir is not None else config.process_settings.out_dir
+        self.suffix = suffix
+        self.builder = builder
+        self.num_proc_ = num_proc if num_proc is not None else config.source_dataset.num_proc
         self.logger = logging.getLogger("nanocodec_pipeline")
 
     def load_shards(self) -> Dataset:
@@ -37,8 +56,8 @@ class ResultDatasetSaver:
             FileNotFoundError: If no shard files found
             Exception: If loading fails
         """
-        out_dir = self.process_cfg.out_dir
-        pattern = "*.jsonl.gz"
+        out_dir = self.out_dir
+        pattern = f"*{self.suffix}"
 
         self.logger.info(f"Loading shards from: {out_dir}")
 
@@ -46,15 +65,15 @@ class ResultDatasetSaver:
         if not os.path.exists(out_dir):
             raise FileNotFoundError(f"Output directory not found: {out_dir}")
 
-        shard_files = [f for f in os.listdir(out_dir) if f.endswith(".jsonl.gz")]
+        shard_files = [f for f in os.listdir(out_dir) if f.endswith(self.suffix)]
         if not shard_files:
-            raise FileNotFoundError(f"No shard files (*.jsonl.gz) found in {out_dir}")
+            raise FileNotFoundError(f"No shard files ({pattern}) found in {out_dir}")
 
         self.logger.info(f"Found {len(shard_files)} shard files")
 
         # Load dataset from shards
         dataset = load_dataset(
-            "json",
+            self.builder,
             data_dir=out_dir,
             data_files=pattern,
             split="train",

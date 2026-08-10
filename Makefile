@@ -1,4 +1,10 @@
-.PHONY: help setup run clean check-env login
+.PHONY: help setup run targets prep-noise check-targets clean check-env login
+
+# Config files (override on the command line: make targets TARGETS_CFG=other.yaml)
+CONFIG      ?= config.yaml
+TARGETS_CFG ?= config_targets.yaml
+LIMIT       ?=
+SAMPLE      ?= 200
 
 # Use bash instead of sh for source command
 SHELL := /bin/bash
@@ -59,6 +65,13 @@ help:
 	@printf "  $(GREEN)make clean$(RESET)              - Remove generated files (shards, logs, cache)\n"
 	@printf "  $(GREEN)make check-env$(RESET)          - Check environment and GPU availability\n"
 	@printf "\n"
+	@printf "$(BOLD)$(BLUE)Targets pipeline (ECAPA + augmented references):$(RESET)\n"
+	@printf "  $(GREEN)make prep-noise$(RESET)         - Download MUSAN/RIR and build the noise bank (once per machine)\n"
+	@printf "  $(GREEN)make targets$(RESET)            - Build ecapa + aug_* columns (make_targets.py)\n"
+	@printf "  $(GREEN)make check-targets$(RESET)      - Run the acceptance checks on the built dataset\n"
+	@printf "\n"
+	@printf "  Overrides: $(BOLD)CONFIG$(RESET), $(BOLD)TARGETS_CFG$(RESET), $(BOLD)LIMIT$(RESET) (smoke run), $(BOLD)SAMPLE$(RESET) (GPU re-embed count)\n"
+	@printf "\n"
 	@printf "$(BOLD)$(BLUE)NVMe cache (ephemeral machines):$(RESET)\n"
 	@printf "  Set $(BOLD)NVME$(RESET) to redirect HF cache to fast ephemeral storage.\n"
 	@printf "  Token is read automatically from ~/.cache/huggingface/token\n"
@@ -69,6 +82,9 @@ help:
 	@printf "  $(CYAN)make login$(RESET)\n"
 	@printf "  $(CYAN)make run$(RESET)\n"
 	@printf "  $(CYAN)make run NVME=/opt/dlami/nvme$(RESET)\n"
+	@printf "  $(CYAN)make prep-noise$(RESET)\n"
+	@printf "  $(CYAN)make targets LIMIT=512$(RESET)\n"
+	@printf "  $(CYAN)make check-targets SAMPLE=200$(RESET)\n"
 	@printf "\n"
 
 # Setup virtual environment and install dependencies
@@ -119,15 +135,49 @@ run:
 	@source venv/bin/activate && $(HF_ENV) python main.py
 	@printf "✅ Pipeline completed!\n"
 
+# Build the MUSAN / RIR bank used by reference augmentation (run once per machine)
+prep-noise:
+	@if [ ! -d "venv" ]; then \
+		printf "$(RED)$(BOLD)✗ Error:$(RESET) $(RED)Virtual environment not found (venv/).$(RESET)\n"; \
+		printf "$(YELLOW)  Run '$(BOLD)make setup$(RESET)$(YELLOW)' first.$(RESET)\n"; \
+		exit 1; \
+	fi
+	@printf "📦 Preparing noise bank (MUSAN + RIRs)...\n"
+	@source venv/bin/activate && $(HF_ENV) python scripts/prepare_noise.py \
+		--config $(CONFIG) --targets-config $(TARGETS_CFG)
+	@printf "✅ Noise bank ready!\n"
+
+# Build ECAPA targets and augmented reference codes
+targets:
+	@if [ ! -d "venv" ]; then \
+		printf "$(RED)$(BOLD)✗ Error:$(RESET) $(RED)Virtual environment not found (venv/).$(RESET)\n"; \
+		printf "$(YELLOW)  Run '$(BOLD)make setup$(RESET)$(YELLOW)' first.$(RESET)\n"; \
+		exit 1; \
+	fi
+	@printf "🎯 Building ECAPA targets and augmented references...\n"
+	@source venv/bin/activate && $(HF_ENV) python make_targets.py \
+		--config $(CONFIG) --targets-config $(TARGETS_CFG) \
+		$(if $(LIMIT),--limit $(LIMIT),)
+	@printf "✅ Targets pipeline completed!\n"
+
+# Acceptance checks from make_dataset_plan.md section 7
+check-targets:
+	@printf "🔬 Verifying targets dataset...\n"
+	@source venv/bin/activate && $(HF_ENV) python scripts/check_targets.py \
+		--config $(CONFIG) --targets-config $(TARGETS_CFG) --sample $(SAMPLE)
+
 # Clean generated files
 clean:
 	@printf "🧹 Cleaning generated files...\n"
 	@rm -rf shards/
 	@rm -rf __pycache__/
 	@rm -rf utils/__pycache__/
+	@rm -rf scripts/__pycache__/
 	@rm -rf .pytest_cache/
 	@rm -f *.log
 	@printf "✅ Cleaned!\n"
+	@printf "$(YELLOW)  Note: the noise bank and target shards are left in place —\n"
+	@printf "  they are expensive to rebuild. Remove them by hand if needed.$(RESET)\n"
 
 # Check environment and dependencies
 check-env:

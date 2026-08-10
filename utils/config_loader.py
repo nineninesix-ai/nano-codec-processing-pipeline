@@ -34,6 +34,118 @@ class ConfigLoader:
         return config
 
     @staticmethod
+    def load_merged(base_path: str, overlay_path: str) -> DictConfig:
+        """
+        Load a base config and merge an overlay on top of it.
+
+        Lets the targets pipeline add its own section without restating
+        `nanocodec`, so both entry points are guaranteed to use one model.
+
+        Args:
+            base_path: path to the base configuration YAML
+            overlay_path: path to the overlay YAML merged over it
+
+        Returns:
+            Merged configuration
+
+        Raises:
+            FileNotFoundError: If either file is missing
+        """
+        base = ConfigLoader.load(base_path)
+        overlay = ConfigLoader.load(overlay_path)
+        return OmegaConf.merge(base, overlay)
+
+    @staticmethod
+    def validate_targets(cfg: DictConfig) -> None:
+        """
+        Validate the `targets` section used by make_targets.py.
+
+        Args:
+            cfg: Merged configuration object
+
+        Raises:
+            ValueError: If the targets configuration is invalid
+        """
+        if not hasattr(cfg, 'nanocodec'):
+            raise ValueError("Missing 'nanocodec' section in config")
+        if not hasattr(cfg, 'targets'):
+            raise ValueError("Missing 'targets' section - is the overlay config loaded?")
+
+        t = cfg.targets
+        for section in ('source', 'ecapa', 'noise', 'augment', 'process', 'save'):
+            if not hasattr(t, section):
+                raise ValueError(f"Missing 'targets.{section}' in config")
+
+        for field in ('repo_name', 'local', 'id_column', 'keep_columns', 'num_proc'):
+            if not hasattr(t.source, field):
+                raise ValueError(f"Missing 'targets.source.{field}' in config")
+
+        if not isinstance(t.source.keep_columns, (list, tuple, ListConfig)):
+            raise ValueError("'targets.source.keep_columns' must be a list")
+
+        if t.source.id_column not in list(t.source.keep_columns):
+            raise ValueError(
+                f"'targets.source.id_column' ('{t.source.id_column}') must be listed "
+                f"in 'targets.source.keep_columns'"
+            )
+
+        # keep_columns is metadata passthrough only. The codes, encoded_len and
+        # everything this pipeline produces are added to the schema on their own;
+        # naming one here would emit a duplicate column.
+        reserved = {'encoded_len', 'ecapa', 'row_idx'}
+        reserved |= {f"nano_layer_{i}" for i in range(1, cfg.nanocodec.num_codebooks + 1)}
+        clash = sorted(set(t.source.keep_columns) & reserved)
+        if clash:
+            raise ValueError(
+                f"'targets.source.keep_columns' must not list {clash} - the codes and "
+                f"targets are written automatically. Keep only metadata there."
+            )
+        if any(str(c).startswith('aug_') for c in t.source.keep_columns):
+            raise ValueError(
+                "'targets.source.keep_columns' must not contain 'aug_*' columns - "
+                "those are produced by this pipeline"
+            )
+
+        for field in ('out_dir', 'dataset_prefix', 'rows_per_chunk', 'rows_per_file'):
+            if not hasattr(t, field):
+                raise ValueError(f"Missing 'targets.{field}' in config")
+
+        if not t.augment.variants:
+            raise ValueError("'targets.augment.variants' is empty - nothing to augment with")
+
+        names = [v.name for v in t.augment.variants]
+        if len(names) != len(set(names)):
+            raise ValueError(f"Duplicate augmentation variant names: {names}")
+
+        known_families = {"additive", "reverb", "bandlimit"}
+        for variant in t.augment.variants:
+            if not hasattr(variant, 'name') or not hasattr(variant, 'family'):
+                raise ValueError("Every augmentation variant needs 'name' and 'family'")
+            if variant.family not in known_families:
+                raise ValueError(
+                    f"Unknown augmentation family '{variant.family}' "
+                    f"(known: {sorted(known_families)})"
+                )
+            if variant.family == "additive":
+                if not variant.get('kinds'):
+                    raise ValueError(f"Variant '{variant.name}' needs a non-empty 'kinds'")
+                if len(variant.get('snr_db', [])) != 2:
+                    raise ValueError(f"Variant '{variant.name}' needs 'snr_db: [lo, hi]'")
+
+        numeric = {
+            'process.num_readers': t.process.num_readers,
+            'process.batch_size': t.process.batch_size,
+            'process.sort_buffer_size': t.process.sort_buffer_size,
+            'process.qsize': t.process.qsize,
+            'rows_per_chunk': t.rows_per_chunk,
+            'rows_per_file': t.rows_per_file,
+            'ecapa.dim': t.ecapa.dim,
+        }
+        for name, value in numeric.items():
+            if not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(f"'targets.{name}' must be a positive number, got: {value}")
+
+    @staticmethod
     def validate(cfg: DictConfig) -> None:
         """
         Validate configuration structure and values.

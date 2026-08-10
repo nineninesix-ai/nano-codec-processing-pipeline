@@ -120,6 +120,68 @@ This automatically:
 
 ---
 
+## Targets Pipeline: ECAPA Embeddings + Augmented References
+
+A second entry point, `make_targets.py`, runs the codec **backwards and forwards**
+to enrich a dataset that already holds `nano_layer_*` codes. It adds, per row, a
+speaker embedding and three augmented reference code sets:
+
+```
+codes ──► decode ──► wav ──┬──► ECAPA ─────────────────► ecapa[192]   clean target
+                           └──► augment ×3 ──► encode ──► aug_{a,b,c}_layer_1..N
+```
+
+The clean decode feeds ECAPA and only the augmented copies are re-encoded. That
+asymmetry — degraded input, clean target — is the point: a target computed from
+the augmented audio teaches the model to reproduce the microphone instead of the
+speaker.
+
+### Run it
+
+```bash
+make prep-noise                 # once per machine: MUSAN + OpenSLR RIRs -> memmap bank
+make targets                    # full run
+make targets LIMIT=512          # smoke run on the first 512 rows
+make check-targets SAMPLE=200   # acceptance checks, incl. a GPU re-embedding pass
+```
+
+Configuration lives in `config_targets.yaml`, which is **merged on top of**
+`config.yaml` — so `nanocodec` is declared once and both pipelines are guaranteed
+to use the same codec.
+
+### Augmentation
+
+Three stratified variants per row, so every clip is exposed to all three axes of
+harm; which one fires is the training dataloader's coin flip, not a prep decision.
+
+| variant | family | parameters |
+|---------|--------|------------|
+| `a` | additive | MUSAN noise / music / babble, SNR 5–20 dB |
+| `b` | reverb | random OpenSLR room impulse response |
+| `c` | bandlimit | low-pass at 4 kHz |
+
+SNR is measured against **speech-active frames only**, reverb and band-limit
+restore the original level, and the per-(clip, variant) seed is a stable hash —
+so a resumed run reproduces the augmentation of the run it continues.
+
+### Design notes
+
+- **One codec instance per GPU.** `NanoCodecIO` holds a single `AudioCodecModel`
+  and exposes both directions; instantiating `NanoCoder` and `NanoDecoder`
+  separately would put two copies of the checkpoint on the device.
+- **Sorted once.** Decoded audio is exactly `frames × samples_per_frame` samples,
+  so the length ordering of the token buffer carries through the ECAPA call and
+  all three re-encodes with no resorting.
+- **Everything stays on the GPU** between decode and re-encode, augmentation
+  included — only small noise crops travel from host memory.
+- **Parquet shards** rather than gzipped JSONL: four code sets per row would
+  triple the JSON text and the final load would have to reparse all of it.
+  `int16` codes and `float16` embeddings survive as themselves.
+- **Resumable.** Ids already present in the shard directory are skipped, so an
+  interrupted run continues instead of restarting.
+
+---
+
 ## Working with AWS S3 Datasets
 
 If you're working with datasets stored on **AWS S3**, use the provided helper scripts:

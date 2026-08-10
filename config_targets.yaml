@@ -1,0 +1,78 @@
+# Overlay for make_targets.py - merged on top of config.yaml, so `nanocodec`
+# is shared with the encode pipeline and never stated twice.
+#
+#   python make_targets.py --config config.yaml --targets-config config_targets.yaml
+
+targets:
+  source:
+    repo_name: "nineninesix/podcasts_en_nanocodec_21_dataset"
+    subset: null
+    split: train
+    local: false
+    num_proc: 8
+    id_column: id
+    # copied through to the output dataset alongside the new columns
+    keep_columns:
+      - id
+      - text
+      - speaker
+
+  # parquet shards, one set per worker
+  out_dir: "/opt/dlami/nvme/target_shards"
+  dataset_prefix: targets
+  compression: zstd
+  rows_per_chunk: 256      # rows per parquet row-group write
+  rows_per_file: 20000     # rotate the shard file after this many rows
+  resume: true             # skip ids already present in out_dir
+
+  ecapa:
+    model_id: speechbrain/spkrec-ecapa-voxceleb
+    savedir: "/opt/dlami/nvme/ecapa"
+    dim: 192
+
+  noise:
+    bank_dir: "/opt/dlami/nvme/noise_bank"
+    # only used by scripts/prepare_noise.py
+    musan_dir: "/opt/dlami/nvme/musan"
+    rir_dir: "/opt/dlami/nvme/rirs"
+    download: true
+    max_hours:
+      noise: 10
+      music: 10
+      speech: 10
+      rir: 0               # 0 = no cap; RIRs are short
+    build_workers: 16
+
+  augment:
+    seed: 0
+    match_rms: true          # level must not become a free cue
+    speech_floor_db: -30.0   # activity threshold for SNR measurement
+    # K=3, stratified: every row is exposed to all three axes of harm, and the
+    # dataloader picks which one fires. iid sampling would leave some rows
+    # never seeing band-limit, which §3.3 measures as independently harmful.
+    variants:
+      - name: a
+        family: additive
+        kinds: [noise, music, babble]
+        snr_db: [5, 20]
+        babble_voices: [3, 7]
+      - name: b
+        family: reverb
+      - name: c
+        family: bandlimit
+        cutoff_hz: 4000
+        num_taps: 127
+
+  process:
+    num_readers: 8
+    batch_size: 8
+    sort_buffer_size: 256
+    qsize: 20000
+    sentinel: null
+
+  save:
+    do_save: true
+    local: true
+    repo_name: "/opt/dlami/nvme/targets_dataset"
+    private: true
+    sort_by_row_idx: false   # shards come out unordered; ordering is optional

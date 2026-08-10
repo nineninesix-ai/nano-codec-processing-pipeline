@@ -87,6 +87,9 @@ def extract(archive: Path, dest: Path) -> None:
     else:
         with zipfile.ZipFile(archive) as zf:
             zf.extractall(dest)
+    # Written only after a clean extraction, so an interrupted one is redone
+    marker.touch()
+    print(f"  extracted {archive.name}", flush=True)
 
 
 def main():

@@ -9,6 +9,7 @@ would have to reparse all of it. Parquet keeps int16 and float16 as themselves
 and needs no parsing pass at the end.
 """
 
+import glob
 import os
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Dict, List
@@ -82,10 +83,14 @@ class ParquetShardWriter:
         self.schema = schema
         self.logger = logger
 
-        self.file_idx = 0
+        # Continue after whatever this rank already wrote. pq.ParquetWriter
+        # truncates the path it opens, so starting from 0 on a resumed run would
+        # wipe the very shards whose ids were just marked done - those rows would
+        # then be skipped forever.
+        self.file_idx = self._next_file_index()
+        self._start_idx = self.file_idx
         self.rows_in_file = 0
         self.total_records = 0
-        self.written_ids: List[str] = []
 
         self._buffer: List[Dict[str, Any]] = []
         self._chunk_rows = int(config.rows_per_chunk)
@@ -93,9 +98,12 @@ class ParquetShardWriter:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"pq-{rank}")
         self._pending: List[Future] = []
 
+        # Opened on the first record, so a worker that receives none (every row
+        # already done) leaves no empty shard behind.
         self.writer = None
         self.current_path = None
-        self._open_new_file()
+        if self.file_idx:
+            self.logger.info(f"Resuming shard numbering at {self.file_idx:05d}")
 
     # ------------------------------------------------------------------ public
     def write_record(self, record: Dict[str, Any]) -> None:
@@ -111,24 +119,47 @@ class ParquetShardWriter:
             self._close_current_file()
             self.file_idx += 1
             self.rows_in_file = 0
-            self._open_new_file()
             self.logger.set_postfix_str(f"file={self.file_idx:05d}")
 
     def close(self) -> int:
-        """Flush everything and return the number of files written."""
+        """Flush everything and return the number of files written by this run."""
         self._close_current_file()
         self._pool.shutdown(wait=True)
-        total_files = self.file_idx + (1 if self.rows_in_file > 0 else 0)
+        total_files = (self.file_idx - self._start_idx) + (1 if self.rows_in_file > 0 else 0)
         self.logger.info(
             f"ParquetShardWriter closed: {self.total_records} rows in {total_files} files"
         )
         return total_files
 
     # ----------------------------------------------------------------- internals
+    def _shard_name(self, idx: int) -> str:
+        return f"{self.cfg.dataset_prefix}-worker{self.rank:02d}-{idx:05d}.parquet"
+
+    def _next_file_index(self) -> int:
+        """
+        First shard index this rank can write without clobbering an earlier run.
+
+        Only this rank's own files are considered - every worker owns its own
+        number space through the `workerNN` part of the name.
+        """
+        pattern = f"{self.cfg.dataset_prefix}-worker{self.rank:02d}-*.parquet"
+        highest = -1
+        for path in glob.glob(os.path.join(self.cfg.out_dir, pattern)):
+            try:
+                highest = max(highest, int(os.path.basename(path)[:-len(".parquet")][-5:]))
+            except ValueError:
+                self.logger.warning(f"Unparsable shard name, ignoring: {path}")
+        return highest + 1
+
     def _open_new_file(self) -> None:
-        prefix = self.cfg.dataset_prefix
-        filename = f"{prefix}-worker{self.rank:02d}-{self.file_idx:05d}.parquet"
+        filename = self._shard_name(self.file_idx)
         self.current_path = os.path.join(self.cfg.out_dir, filename)
+        if os.path.exists(self.current_path):
+            # Never reachable via _next_file_index; guards against a stale writer
+            # state or two workers sharing a rank, either of which would truncate.
+            raise FileExistsError(
+                f"Refusing to overwrite an existing shard: {self.current_path}"
+            )
         self.writer = pq.ParquetWriter(
             self.current_path, self.schema, compression=self.cfg.compression
         )
@@ -138,6 +169,8 @@ class ParquetShardWriter:
         """Convert the row buffer to a table and hand it to the writer thread."""
         if not self._buffer:
             return
+        if self.writer is None:
+            self._open_new_file()
         rows, self._buffer = self._buffer, []
         table = self._to_table(rows)
         writer = self.writer
@@ -170,8 +203,9 @@ class ParquetShardWriter:
             self.writer = None
         if self.current_path and os.path.exists(self.current_path):
             size_mb = os.path.getsize(self.current_path) / (1024 ** 2)
+            path, self.current_path = self.current_path, None
             self.logger.debug(
-                f"Closed {os.path.basename(self.current_path)} "
+                f"Closed {os.path.basename(path)} "
                 f"({self.rows_in_file} rows, {size_mb:.1f} MB)"
             )
 

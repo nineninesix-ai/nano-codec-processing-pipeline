@@ -187,6 +187,17 @@ class TargetGPUWorker:
         torch.set_num_threads(1)
         writer = None
 
+        # Must be set before the model is built. Off by default: cuDNN's fast
+        # paths make the codec vary run to run, which moves a few percent of the
+        # emitted tokens, but the audio is equivalent and determinism costs
+        # roughly a third of the throughput. Turn it on when the dataset has to
+        # be bit-reproducible.
+        if bool(cfg.process.get("deterministic", False)):
+            torch.backends.cudnn.allow_tf32 = False
+            torch.backends.cudnn.deterministic = True
+            torch.backends.cudnn.benchmark = False
+            logger.info("Deterministic cuDNN enabled (~35% slower)")
+
         try:
             logger.info("Loading codec...")
             codec = NanoCodecIO(rank, config)

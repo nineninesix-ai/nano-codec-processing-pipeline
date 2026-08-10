@@ -34,26 +34,30 @@ class ConfigLoader:
         return config
 
     @staticmethod
-    def load_merged(base_path: str, overlay_path: str) -> DictConfig:
+    def load_merged(base_path: str, *overlay_paths: str) -> DictConfig:
         """
-        Load a base config and merge an overlay on top of it.
+        Load a base config and merge overlays on top of it, left to right.
 
         Lets the targets pipeline add its own section without restating
         `nanocodec`, so both entry points are guaranteed to use one model.
+        Several overlays can be stacked, which is the tidy way to keep a
+        machine-local override (output paths, cache locations) out of the
+        configuration that is committed.
 
         Args:
             base_path: path to the base configuration YAML
-            overlay_path: path to the overlay YAML merged over it
+            *overlay_paths: overlays merged over it in order
 
         Returns:
             Merged configuration
 
         Raises:
-            FileNotFoundError: If either file is missing
+            FileNotFoundError: If any file is missing
         """
-        base = ConfigLoader.load(base_path)
-        overlay = ConfigLoader.load(overlay_path)
-        return OmegaConf.merge(base, overlay)
+        config = ConfigLoader.load(base_path)
+        for path in overlay_paths:
+            config = OmegaConf.merge(config, ConfigLoader.load(path))
+        return config
 
     @staticmethod
     def validate_targets(cfg: DictConfig) -> None:

@@ -114,6 +114,7 @@ class NoiseBank:
         sample_rate: int,
         max_seconds: Optional[Dict[str, float]] = None,
         num_workers: int = 8,
+        shuffle_seed: int = 0,
         log: Any = print,
     ) -> Dict[str, Any]:
         """
@@ -125,6 +126,7 @@ class NoiseBank:
             sample_rate: rate every source is resampled to (the codec's rate)
             max_seconds: optional per-category cap; 0 or missing means no cap
             num_workers: processes used for decode + resample
+            shuffle_seed: seed for the deterministic shuffle applied before the cap
             log: callable used for progress output
 
         Returns:
@@ -134,10 +136,16 @@ class NoiseBank:
         out.mkdir(parents=True, exist_ok=True)
         max_seconds = max_seconds or {}
 
-        meta: Dict[str, Any] = {"sample_rate": int(sample_rate), "categories": {}}
+        meta: Dict[str, Any] = {"sample_rate": int(sample_rate), "categories": {},
+                                "shuffle_seed": int(shuffle_seed)}
 
         for category, paths in sources.items():
+            # Shuffle before capping. MUSAN groups music and speech into
+            # subdirectories by genre and source, and its files run for minutes,
+            # so taking them in sorted order until the cap fills the bank with
+            # whichever group sorts first. Seeded, so the bank is reproducible.
             paths = list(paths)
+            np.random.default_rng(shuffle_seed).shuffle(paths)
             cap = float(max_seconds.get(category, 0) or 0)
             cap_samples = int(cap * sample_rate) if cap > 0 else None
 

@@ -69,6 +69,10 @@ targets:
     sort_buffer_size: 256
     qsize: 20000
     sentinel: null
+    # Bit-reproducible codes at ~35% lower throughput (186x -> 138x realtime,
+    # measured on one GPU). Off: two runs of the same rows differ in a few
+    # percent of tokens, which is inaudible but not identical.
+    deterministic: false
 
   save:
     do_save: true

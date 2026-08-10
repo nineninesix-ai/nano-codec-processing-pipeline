@@ -5,3 +5,4 @@ __pycache__/
 shards/
 *dataset/
 recon_audio/
+demo/

@@ -45,15 +45,20 @@ def download(url: str, dest: Path) -> Path:
         print(f"  already downloaded: {dest} ({dest.stat().st_size / 1024**3:.1f} GB)")
         return dest
 
-    print(f"  downloading {url}")
-    seen = [0]
+    print(f"  downloading {url}", flush=True)
+    last = [-1]
 
     def hook(block_num, block_size, total_size):
-        seen[0] = block_num * block_size
-        if total_size > 0:
-            pct = min(100.0, seen[0] * 100.0 / total_size)
-            print(f"    {pct:5.1f}%  {seen[0] / 1024**3:.2f} / {total_size / 1024**3:.2f} GB",
-                  end="\r", flush=True)
+        # Only on whole percent: urlretrieve fires this per block, and at 10 GB
+        # a line per block turns a redirected log into tens of megabytes.
+        if total_size <= 0:
+            return
+        seen = block_num * block_size
+        pct = int(min(100.0, seen * 100.0 / total_size))
+        if pct != last[0]:
+            last[0] = pct
+            print(f"    {pct:3d}%  {seen / 1024**3:.2f} / {total_size / 1024**3:.2f} GB",
+                  flush=True)
 
     tmp = dest.with_suffix(dest.suffix + ".part")
     urllib.request.urlretrieve(url, tmp, reporthook=hook)
@@ -63,12 +68,19 @@ def download(url: str, dest: Path) -> Path:
 
 
 def extract(archive: Path, dest: Path) -> None:
-    """Extract a tar.gz or zip archive if the destination looks empty."""
+    """
+    Extract a tar.gz or zip archive once.
+
+    Completion is recorded with a marker file rather than inferred from the
+    destination being non-empty: the archive is downloaded into that same
+    directory, so "not empty" is true before anything has been extracted.
+    """
     dest.mkdir(parents=True, exist_ok=True)
-    if any(dest.iterdir()):
+    marker = dest / f".extracted-{archive.name}"
+    if marker.exists():
         print(f"  already extracted: {dest}")
         return
-    print(f"  extracting {archive.name} -> {dest}")
+    print(f"  extracting {archive.name} -> {dest}", flush=True)
     if archive.suffixes[-2:] == [".tar", ".gz"] or archive.suffix == ".tgz":
         with tarfile.open(archive, "r:gz") as tf:
             tf.extractall(dest)

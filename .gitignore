@@ -6,3 +6,8 @@ shards/
 *dataset/
 recon_audio/
 demo/
+musan/
+rirs/
+noise_bank/
+ecapa/
+target_shards/

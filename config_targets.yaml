@@ -18,7 +18,7 @@ targets:
       - speaker
 
   # parquet shards, one set per worker
-  out_dir: "/opt/dlami/nvme/target_shards"
+  out_dir: "./target_shards"
   dataset_prefix: targets
   compression: zstd
   rows_per_chunk: 256      # rows per parquet row-group write
@@ -27,14 +27,14 @@ targets:
 
   ecapa:
     model_id: speechbrain/spkrec-ecapa-voxceleb
-    savedir: "/opt/dlami/nvme/ecapa"
+    savedir: "./ecapa"
     dim: 192
 
   noise:
-    bank_dir: "/opt/dlami/nvme/noise_bank"
+    bank_dir: "./noise_bank"
     # only used by scripts/prepare_noise.py
-    musan_dir: "/opt/dlami/nvme/musan"
-    rir_dir: "/opt/dlami/nvme/rirs"
+    musan_dir: "./musan"
+    rir_dir: "./rirs"
     download: true
     max_hours:
       noise: 10
@@ -77,6 +77,6 @@ targets:
   save:
     do_save: true
     local: true
-    repo_name: "/opt/dlami/nvme/targets_dataset"
+    repo_name: "./targets_dataset"
     private: true
     sort_by_row_idx: false   # shards come out unordered; ordering is optional
